@@ -15,6 +15,7 @@ from ingestion.binance_client.exceptions import (
     BinanceInvalidResponseError,
     BinanceTimeoutError,
 )
+from ingestion.binance_client.retry import get_klines_with_retry
 
 __all__ = [
     "BinanceClient",
@@ -23,4 +24,5 @@ __all__ = [
     "BinanceHTTPError",
     "BinanceInvalidResponseError",
     "BinanceTimeoutError",
+    "get_klines_with_retry",
 ]
