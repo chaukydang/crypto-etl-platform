@@ -36,3 +36,5 @@ airflow/airflow.cfg
 # Databricks
 .databricks/
 .DS_Store
+
+ingestion/.env
