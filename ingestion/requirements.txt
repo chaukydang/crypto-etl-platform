@@ -1,0 +1,5 @@
+# PR-3.1: pydantic/pydantic-settings cho Configuration.
+# PR-3.2: them requests cho Binance REST client (requests.Session).
+pydantic==2.8.2
+pydantic-settings==2.4.0
+requests==2.32.3

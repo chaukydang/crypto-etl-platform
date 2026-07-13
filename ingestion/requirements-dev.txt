@@ -1,0 +1,4 @@
+# Dependency CHI can khi phat trien/test, khong can khi deploy chay that
+# (vi du trong container Airflow production khong can cai pytest).
+-r requirements.txt
+pytest==8.3.2

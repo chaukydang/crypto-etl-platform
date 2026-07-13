@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ingestion"
+version = "0.1.0"
+description = "Crypto Market Data Platform - Binance ingestion service"
+requires-python = ">=3.11"
+readme = "README.md"
+dependencies = [
+    "pydantic==2.8.2",
+    "pydantic-settings==2.4.0",
+    "requests==2.32.3",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.2",
+]
+
+# src-layout: package that "ingestion" nam o src/ingestion, khong phai
+# ngay tai thu muc goc - xem giai thich trong README.md muc "Kien truc".
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+# Cau hinh san cho PR sau (khi bat dau viet test) - khai bao truoc de
+# `pytest` chay dung tu thu muc goc cua ingestion/ ma khong can flag rieng.
+testpaths = ["tests"]
+pythonpath = ["src"]
