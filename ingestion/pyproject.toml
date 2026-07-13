@@ -12,6 +12,7 @@ dependencies = [
     "pydantic==2.8.2",
     "pydantic-settings==2.4.0",
     "requests==2.32.3",
+    "tenacity==8.5.0",
 ]
 
 [project.optional-dependencies]

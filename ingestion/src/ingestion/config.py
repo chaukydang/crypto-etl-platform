@@ -18,7 +18,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -53,6 +53,9 @@ class Settings(BaseSettings):
     binance_interval: str = "1m"
     binance_klines_limit: int = 5
     binance_timeout_seconds: float = 10.0
+    binance_max_retries: int = 3
+    binance_retry_min_wait_seconds: float = 1.0
+    binance_retry_max_wait_seconds: float = 10.0
 
     # --- MinIO / Landing zone (dinh nghia o day, SU DUNG o PR-3.3) ---
     # Ten bien trung voi MINIO_ENDPOINT/MINIO_ACCESS_KEY/MINIO_SECRET_KEY
@@ -102,6 +105,47 @@ class Settings(BaseSettings):
         if not v or not v.strip():
             raise ValueError("binance_symbol khong duoc rong")
         return v
+
+    @field_validator("binance_max_retries")
+    @classmethod
+    def _validate_max_retries_non_negative(cls, v: int) -> int:
+        """max_retries = 0 hop le (nghia la khong retry, chi thu 1 lan)
+        - chi chan gia tri am, khong co y nghia."""
+        if v < 0:
+            raise ValueError(f"binance_max_retries phai >= 0, nhan duoc: {v}")
+        return v
+
+    @field_validator("binance_retry_min_wait_seconds")
+    @classmethod
+    def _validate_retry_min_wait_positive(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError(
+                f"binance_retry_min_wait_seconds phai > 0, nhan duoc: {v}"
+            )
+        return v
+
+    @field_validator("binance_retry_max_wait_seconds")
+    @classmethod
+    def _validate_retry_max_wait_positive(cls, v: float) -> float:
+        if v <= 0:
+            raise ValueError(
+                f"binance_retry_max_wait_seconds phai > 0, nhan duoc: {v}"
+            )
+        return v
+
+    @model_validator(mode="after")
+    def _validate_retry_max_wait_gte_min(self) -> "Settings":
+        """Validate cheo 2 field (chi thuc hien duoc SAU KHI tung field
+        rieng le da validate xong) - dam bao khoang [min, max] hop ly cho
+        `tenacity.wait_exponential`, tranh cau hinh vo nghia (max < min)."""
+        if self.binance_retry_max_wait_seconds < self.binance_retry_min_wait_seconds:
+            raise ValueError(
+                "binance_retry_max_wait_seconds phai >= "
+                "binance_retry_min_wait_seconds "
+                f"(nhan duoc max={self.binance_retry_max_wait_seconds}, "
+                f"min={self.binance_retry_min_wait_seconds})"
+            )
+        return self
 
 
 @lru_cache(maxsize=1)

@@ -3,9 +3,10 @@
 Service chiu trach nhiem lay du lieu Binance Klines va ghi vao Landing
 zone. Xem `docs/contracts/` o repo root cho day du data contract.
 
-**Trang thai hien tai (PR-3.2):** co BinanceClient goi API that (1 lan,
-chua retry), config + logging tu PR-3.1. Chua ghi Landing/MinIO - xem
-`src/ingestion/` cho chi tiet tung PR.
+**Trang thai hien tai (PR-3.3):** co retry + exponential backoff (tenacity)
+boc quanh `BinanceClient.get_klines` - tach rieng hoan toan, khong sua
+`client.py`. Chua ghi Landing/MinIO - xem `src/ingestion/` cho chi tiet
+tung PR.
 
 ## Kien truc
 
@@ -64,9 +65,48 @@ limit). Ky vong: tat ca test PASS, không có test nào bị skip.
 python -m ingestion.main
 ```
 
-**Trang thai (PR-3.2):** goi Binance API that (`GET /api/v3/klines`)
-**dung 1 lan**, log ket qua tom tat. Chua co retry (neu API loi, chuong
-trinh dung ngay va raise exception) - retry se co o PR-3.3. Chua ghi
-Landing/MinIO.
+**Trang thai (PR-3.3):** goi Binance API voi **retry + exponential
+backoff** (`BINANCE_MAX_RETRIES`, `BINANCE_RETRY_MIN_WAIT_SECONDS`,
+`BINANCE_RETRY_MAX_WAIT_SECONDS` trong `.env`). Retry cac loi tam thoi
+(timeout/connection/HTTP 429/5xx), khong retry loi request sai (HTTP
+400/401/403/404) hay response sai schema. Chua ghi Landing/MinIO.
 
-Vi du output:
+Vi du output (thanh cong ngay lan dau):
+```
+2026-07-12 10:00:00 | INFO     | ingestion | Starting crypto-ingestion-service (environment=local)
+2026-07-12 10:00:00 | INFO     | ingestion | Config loaded: symbol=BTCUSDT interval=1m binance_base_url=https://api.binance.com timeout=10.0s max_retries=3 retry_wait=[1.0s, 10.0s]
+2026-07-12 10:00:01 | INFO     | ingestion | Fetched klines: symbol=BTCUSDT interval=1m record_count=5 first_open_time=1752307200000 last_open_time=1752307440000
+2026-07-12 10:00:01 | INFO     | ingestion | Ghi Landing (MinIO) chua duoc implement o PR nay - se co o PR-3.4.
+```
+
+Vi du output (co retry truoc khi thanh cong):
+```
+2026-07-12 10:00:00 | WARNING  | ingestion.binance_client.retry | Retry attempt=1 exception=BinanceTimeoutError waiting=1.00s
+2026-07-12 10:00:02 | INFO     | ingestion | Fetched klines: symbol=BTCUSDT interval=1m record_count=5 ...
+```
+
+## Cau truc thu muc
+
+```
+ingestion/
+  pyproject.toml         # metadata + package config (src-layout) + extras "dev"
+  requirements.txt        # dependency runtime (pydantic, requests, tenacity)
+  requirements-dev.txt      # + pytest, cho phat trien/test
+  .env.example
+  README.md
+  src/
+    ingestion/
+      __init__.py
+      config.py            # Pydantic Settings + validation (timeout/limit/symbol/retry)
+      logger.py             # console + rotating file handler
+      main.py                # entrypoint - goi retry wrapper
+      binance_client/
+        __init__.py          # export BinanceClient + exceptions + get_klines_with_retry
+        client.py             # BinanceClient - HTTP client thuan, tra raw JSON
+        exceptions.py          # 5 custom exception
+        retry.py               # retry wrapper (tenacity) - tach rieng khoi client
+  tests/
+    test_binance_client.py    # mock requests.Session, khong goi internet
+    test_config.py             # test validation cua Settings
+    test_retry.py                # mock BinanceClient, test retry logic (wait time nho)
+```
