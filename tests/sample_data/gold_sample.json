@@ -1,0 +1,25 @@
+{
+  "ohlcv_1m": [
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:00:00.000Z", "close_time": "2025-07-12T08:00:59.999Z", "open_price": 65000.10000000, "high_price": 65010.50000000, "low_price": 64995.00000000, "close_price": 65005.20000000, "volume": 12.34500000, "number_of_trades": 145, "_gold_processed_at": "2025-07-12T08:05:20.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:01:00.000Z", "close_time": "2025-07-12T08:01:59.999Z", "open_price": 65005.20000000, "high_price": 65020.00000000, "low_price": 65000.00000000, "close_price": 65015.75000000, "volume": 10.10200000, "number_of_trades": 132, "_gold_processed_at": "2025-07-12T08:05:20.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:02:00.000Z", "close_time": "2025-07-12T08:02:59.999Z", "open_price": 65015.75000000, "high_price": 65030.00000000, "low_price": 65010.10000000, "close_price": 65025.40000000, "volume": 15.75300000, "number_of_trades": 178, "_gold_processed_at": "2025-07-12T08:05:20.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:03:00.000Z", "close_time": "2025-07-12T08:03:59.999Z", "open_price": 65025.40000000, "high_price": 65040.20000000, "low_price": 65020.00000000, "close_price": 65038.90000000, "volume": 9.87600000, "number_of_trades": 121, "_gold_processed_at": "2025-07-12T08:05:20.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:04:00.000Z", "close_time": "2025-07-12T08:04:59.999Z", "open_price": 65038.90000000, "high_price": 65050.00000000, "low_price": 65030.50000000, "close_price": 65045.60000000, "volume": 11.23400000, "number_of_trades": 139, "_gold_processed_at": "2025-07-12T08:05:20.000Z"}
+  ],
+  "_ohlcv_5m_note": "1 dong duy nhat vi sample chi co dung 5 ban ghi 1m, khop chinh xac 1 cua so 5 phut (08:00-08:05).",
+  "ohlcv_5m": [
+    {"symbol": "BTCUSDT", "window_start": "2025-07-12T08:00:00.000Z", "window_end": "2025-07-12T08:04:59.999Z", "open_price": 65000.10000000, "high_price": 65050.00000000, "low_price": 64995.00000000, "close_price": 65045.60000000, "volume": 59.31000000, "number_of_trades": 715, "_gold_processed_at": "2025-07-12T08:05:30.000Z"}
+  ],
+  "_ohlcv_1h_note": "Sample chi co 5 phut du lieu (khong du 1 gio day) - dong duoi day minh hoa CAU TRUC bang, khong phai 1 gio hoan chinh thuc te. Khi implement that (Phase 8), bang nay se chi co dong khi du 60 phut du lieu.",
+  "ohlcv_1h": [
+    {"symbol": "BTCUSDT", "window_start": "2025-07-12T08:00:00.000Z", "window_end": "2025-07-12T08:04:59.999Z", "open_price": 65000.10000000, "high_price": 65050.00000000, "low_price": 64995.00000000, "close_price": 65045.60000000, "volume": 59.31000000, "number_of_trades": 715, "_gold_processed_at": "2025-07-12T08:05:30.000Z"}
+  ],
+  "_features_note": "return_pct/log_return la NULL o dong dau tien (khong co nen truoc do). sma_10/sma_20/rolling_volatility la NULL cho toan bo 5 dong vi chua du 10/20 ky du lieu lich su - dung nhu quy dinh trong gold_contract.md, KHONG phai loi.",
+  "features": [
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:00:00.000Z", "close_price": 65005.20000000, "return_pct": null, "log_return": null, "sma_10": null, "sma_20": null, "rolling_volatility": null, "_gold_processed_at": "2025-07-12T08:05:40.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:01:00.000Z", "close_price": 65015.75000000, "return_pct": 0.0001622947, "log_return": 0.0001622815, "sma_10": null, "sma_20": null, "rolling_volatility": null, "_gold_processed_at": "2025-07-12T08:05:40.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:02:00.000Z", "close_price": 65025.40000000, "return_pct": 0.0001484256, "log_return": 0.0001484146, "sma_10": null, "sma_20": null, "rolling_volatility": null, "_gold_processed_at": "2025-07-12T08:05:40.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:03:00.000Z", "close_price": 65038.90000000, "return_pct": 0.0002076112, "log_return": 0.0002075896, "sma_10": null, "sma_20": null, "rolling_volatility": null, "_gold_processed_at": "2025-07-12T08:05:40.000Z"},
+    {"symbol": "BTCUSDT", "open_time": "2025-07-12T08:04:00.000Z", "close_price": 65045.60000000, "return_pct": 0.0001030153, "log_return": 0.0001030100, "sma_10": null, "sma_20": null, "rolling_volatility": null, "_gold_processed_at": "2025-07-12T08:05:40.000Z"}
+  ]
+}

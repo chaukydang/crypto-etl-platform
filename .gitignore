@@ -1,0 +1,38 @@
+# Secrets
+.env
+**/.env
+!.env.example
+**/.env.example
+*.env.local
+**/secrets/*
+databricks.cfg
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Logs
+*.log
+ingestion/logs/
+airflow/logs/
+
+# Data
+*.parquet
+*.json.gz
+data/raw/
+data/landing/
+
+# Airflow
+airflow/airflow.db
+airflow/airflow.cfg
+
+# IDE
+.vscode/
+.idea/
+
+# Databricks
+.databricks/
+.DS_Store

@@ -1,0 +1,280 @@
+# Docker Compose syntax hien hanh: khong can khai bao "version:" (bi
+# deprecated tu Compose V2), Compose tu nhan dien qua Docker Engine.
+
+x-airflow-common: &airflow-common
+  build:
+    context: ./airflow
+    dockerfile: Dockerfile
+  environment: &airflow-common-env
+    AIRFLOW__CORE__EXECUTOR: CeleryExecutor
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres-airflow/${AIRFLOW_DB_NAME}
+    AIRFLOW__CELERY__RESULT_BACKEND: db+postgresql://${AIRFLOW_DB_USER}:${AIRFLOW_DB_PASSWORD}@postgres-airflow/${AIRFLOW_DB_NAME}
+    AIRFLOW__CELERY__BROKER_URL: redis://:@redis:6379/0
+    AIRFLOW__CORE__FERNET_KEY: ${AIRFLOW_FERNET_KEY}
+    AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+    AIRFLOW__WEBSERVER__EXPOSE_CONFIG: "false"
+    # Vấn đề 1 fix: scheduler chỉ expose /health endpoint nếu health-check
+    # server được bật tường minh - nếu không bật, healthcheck cũ trỏ tới
+    # localhost:8974/health sẽ luôn fail (connection refused), không phải
+    # do scheduler lỗi mà do endpoint chưa tồn tại. Đây là biến bắt buộc
+    # cho Airflow 2.9.3 khi muốn dùng scheduler healthcheck qua HTTP.
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true"
+    # Bien mo phong "secret" cho ingestion task doc qua Airflow Connection/Variable
+    # thay vi hardcode trong DAG code - se dung o Phase 3.
+    MINIO_ENDPOINT: http://minio:9000
+    MINIO_ACCESS_KEY: ${MINIO_ROOT_USER}
+    MINIO_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
+  volumes:
+    - ../../airflow/dags:/opt/airflow/dags
+    - ../../airflow/plugins:/opt/airflow/plugins
+    - ../../ingestion:/opt/airflow/ingestion
+    - airflow_logs:/opt/airflow/logs
+  networks:
+    - crypto-network
+  depends_on:
+    postgres-airflow:
+      condition: service_healthy
+    redis:
+      condition: service_healthy
+  logging: &default-logging
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
+networks:
+  crypto-network:
+    name: crypto-network
+    driver: bridge
+
+services:
+  # ---------- Metadata DB rieng cho Airflow, KHONG chung voi business data ----------
+  postgres-airflow:
+    image: postgres:16.4
+    environment:
+      POSTGRES_USER: ${AIRFLOW_DB_USER}
+      POSTGRES_PASSWORD: ${AIRFLOW_DB_PASSWORD}
+      POSTGRES_DB: ${AIRFLOW_DB_NAME}
+    volumes:
+      - postgres_airflow_data:/var/lib/postgresql/data
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${AIRFLOW_DB_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  redis:
+    image: redis:7.2-alpine
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  # airflow-init la one-off job: chay xong thi exit, KHONG phai long-running
+  # service, nen KHONG dung restart: unless-stopped (se bi Docker restart
+  # lien tuc gay nham lan la loi).
+  #
+  # Vấn đề 2 fix: khong con dung "|| echo ..." de nuot loi. Script duoi day:
+  #   - set -euo pipefail: bat ky lenh nao that bai (bao gom lenh trong pipe)
+  #     se lam script dung ngay va container exit non-zero - loi that
+  #     (DB sai, config sai...) se KHONG bi che giau nua.
+  #   - Kiem tra user ton tai bang "airflow users list --output json" (dinh
+  #     dang JSON co cau truc chinh thuc cua Airflow CLI) roi parse bang
+  #     python3 - khong phu thuoc grep/regex tren text output mong manh.
+  #   - Chi goi "airflow users create" khi thuc su chua co user - neu lenh
+  #     nay that bai (vi ly do khac ngoai "da ton tai"), script se dung lai
+  #     voi exit code loi that, dung nhu yeu cau.
+  airflow-init:
+    <<: *airflow-common
+    entrypoint: /bin/bash
+    restart: "no"
+    command:
+      - -c
+      - |
+        set -euo pipefail
+
+        echo "[airflow-init] Running airflow db migrate..."
+        airflow db migrate
+
+        echo "[airflow-init] Checking if admin user '${AIRFLOW_ADMIN_USER}' already exists..."
+        USER_EXISTS=$$(airflow users list --output json | python3 -c "
+        import json, sys
+        users = json.load(sys.stdin)
+        target = '${AIRFLOW_ADMIN_USER}'
+        print('yes' if any(u.get('username') == target for u in users) else 'no')
+        ")
+
+        if [ "$$USER_EXISTS" = "yes" ]; then
+          echo "[airflow-init] Admin user '${AIRFLOW_ADMIN_USER}' already exists, skip creation."
+        else
+          echo "[airflow-init] Creating admin user '${AIRFLOW_ADMIN_USER}'..."
+          airflow users create \
+            --username "${AIRFLOW_ADMIN_USER}" \
+            --password "${AIRFLOW_ADMIN_PASSWORD}" \
+            --firstname Admin --lastname User \
+            --role Admin --email admin@example.com
+        fi
+
+        echo "[airflow-init] Done."
+
+  airflow-webserver:
+    <<: *airflow-common
+    command: webserver
+    ports:
+      - "8080:8080"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-scheduler:
+    <<: *airflow-common
+    command: scheduler
+    # Giu nguyen healthcheck nay - hop le voi Airflow 2.9.3 SAU KHI da bat
+    # AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "true" o tren (Van de 1).
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8974/health"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  airflow-worker:
+    <<: *airflow-common
+    command: celery worker
+    healthcheck:
+      test: ["CMD-SHELL", "celery --app airflow.providers.celery.executors.celery_executor.app inspect ping -d celery@$$HOSTNAME || exit 1"]
+      interval: 10s
+      timeout: 10s
+      retries: 5
+    restart: unless-stopped
+    depends_on:
+      airflow-init:
+        condition: service_completed_successfully
+
+  # ---------- Landing zone / backup storage ----------
+  # Pin release cu the (khong dung "latest") de build reproducible. Chon
+  # ban RELEASE.2024-07-04 vi day la ban on dinh, da qua vai thang su dung
+  # rong rai trong cong dong tai thoi diem thiet ke (khong phai edge/nightly
+  # build), tranh rui ro breaking change tu cac release qua moi.
+  #
+  # Vấn đề 3: healthcheck nay VAN GIU (khong bat buoc phai xoa), nhung
+  # KHONG con la dieu kien de gate minio-init nua (xem depends_on cua
+  # minio-init ben duoi: chi cho "service_started", khong doi "healthy").
+  # Ly do: mot so build cua image minio/minio co the khong co curl, khien
+  # container bi bao "unhealthy" sai du MinIO van chay binh thuong - neu
+  # minio-init phu thuoc healthy tuyet doi vao day, no co the bi treo vo ly.
+  minio:
+    image: minio/minio:RELEASE.2024-07-04T14-25-45Z
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+    ports:
+      - "9000:9000"   # S3 API
+      - "9001:9001"   # Web console
+    volumes:
+      - minio_data:/data
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+  # minio-init la one-off job dung MinIO Client (mc) de tao bucket can thiet.
+  # Phase 1 CHI can 2 bucket: landing (raw JSON tu Binance) va error (record
+  # loi/khong parse duoc). Bronze/Silver/Gold KHONG nam trong MinIO - do la
+  # Delta table quan ly boi Unity Catalog tren Databricks (xem ADR-0002),
+  # nen KHONG tao bucket bronze/silver/gold o day.
+  #
+  # Vấn đề 3 fix: KHONG con phu thuoc hoan toan vao Docker healthcheck cua
+  # service "minio" (xem depends_on: condition: service_started, khong
+  # phai service_healthy). Thay vao do, script tu retry ket noi bang chinh
+  # "mc alias set" - day la cach kiem tra dang tin cay nhat vi no goi thang
+  # API that cua MinIO, khong phu thuoc curl/wget co san trong image minio
+  # hay khong. Neu qua MAX_RETRIES ma van khong ket noi duoc, container
+  # exit code 1 (loi that), khong bao gio "gia vo thanh cong".
+  minio-init:
+    image: minio/mc:RELEASE.2025-07-21T05-28-08Z
+    depends_on:
+      minio:
+        condition: service_started
+    networks:
+      - crypto-network
+    restart: "no"
+    entrypoint: /bin/sh
+    command:
+      - -c
+      - |
+        set -eu
+
+        echo "[minio-init] Waiting for MinIO to become reachable..."
+        i=0
+        until mc alias set local http://minio:9000 "${MINIO_ROOT_USER}" "${MINIO_ROOT_PASSWORD}" >/dev/null 2>&1; do
+          i=$$((i + 1))
+          if [ "$$i" -ge "30" ]; then
+            echo "[minio-init] MinIO not reachable after 30 retries. Exiting with error."
+            exit 1
+          fi
+          echo "[minio-init] MinIO not ready yet (attempt $$i/30), retrying in 2s..."
+          sleep 2
+        done
+
+        echo "[minio-init] MinIO is reachable. Creating buckets (idempotent)..."
+        mc mb --ignore-existing local/landing
+        mc mb --ignore-existing local/error
+
+        echo "[minio-init] Buckets ready:"
+        mc ls local
+
+        echo "[minio-init] Done."
+    logging: *default-logging
+
+  # ---------- Serving DB rieng, chi chua business/OHLCV data cho Power BI ----------
+  postgres-serving:
+    image: postgres:16.4
+    environment:
+      POSTGRES_USER: ${SERVING_DB_USER}
+      POSTGRES_PASSWORD: ${SERVING_DB_PASSWORD}
+      POSTGRES_DB: ${SERVING_DB_NAME}
+    ports:
+      - "5433:5432"   # port khac postgres-airflow (5432 noi bo) de tranh nham lan khi debug tu host
+    volumes:
+      - postgres_serving_data:/var/lib/postgresql/data
+      - ../../sql/postgres/ddl:/docker-entrypoint-initdb.d
+    networks:
+      - crypto-network
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "${SERVING_DB_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+    logging: *default-logging
+
+volumes:
+  postgres_airflow_data:
+  postgres_serving_data:
+  minio_data:
+  airflow_logs:
