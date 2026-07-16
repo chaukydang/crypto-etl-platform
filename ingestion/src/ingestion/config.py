@@ -67,6 +67,9 @@ class Settings(BaseSettings):
     minio_landing_bucket: str = "landing"
     minio_error_bucket: str = "error"
 
+    # --- Landing Zone (local disk, PR-3.4) ---
+    landing_root_directory: Path = Path("landing")
+
     # --- Validation ---
     # Dung field_validator (Pydantic v2) thay vi kiem tra thu cong trong
     # code goi Settings() o noi khac - dam bao config luon dung ngay tu
