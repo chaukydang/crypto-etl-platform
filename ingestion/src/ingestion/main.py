@@ -2,28 +2,38 @@
 
 PR-3.1: load config + khoi tao logger.
 PR-3.2: khoi tao BinanceClient, goi get_klines() truc tiep (chua retry).
-PR-3.3 (hien tai): main() KHONG con goi `client.get_klines()` truc tiep
-nua - moi loi goi API deu di qua `get_klines_with_retry()` (tenacity +
-exponential backoff). main() van chi goi Binance DUNG 1 "logical call"
-(co the la nhieu HTTP request that su ben trong do retry, nhung tu goc
-nhin cua main(), day van la 1 lan lay du lieu duy nhat).
-
-Landing writer/MinIO upload/polling/Airflow se duoc them o PR-3.4 tro
-di - main() o day van la 1 lan chay don gian, chua co vong lap.
+PR-3.3: goi Binance qua get_klines_with_retry() (tenacity backoff).
+PR-3.4 (hien tai, da sua lai cho dung contract): sau khi lay du lieu
+thanh cong, ghi ENVELOPE JSON (dung docs/contracts/landing_contract.md)
+xuong Landing Zone tren LOCAL DISK bang LandingWriter. CHUA upload
+MinIO/S3, CHUA Airflow, CHUA Databricks - se o cac PR sau (xem
+PROJECT_CONTEXT.md muc Roadmap).
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from ingestion.binance_client import BinanceClient, BinanceClientError, get_klines_with_retry
 from ingestion.config import get_settings
+from ingestion.landing import LandingWriteError, LandingWriter
 from ingestion.logger import setup_logging
+
+# Path cua Binance Klines endpoint - PHAI khop voi _KLINES_PATH (private)
+# trong binance_client/client.py. Khong import truc tiep tu client.py vi
+# do la bien private (khong thuoc public API cua module) - client.py
+# nam ngoai scope sua doi cua PR nay, nen chap nhan 1 hang so trung lap
+# nho o day thay vi doi API cong khai cua client chi de phuc vu logging.
+_BINANCE_KLINES_ENDPOINT_PATH = "/api/v3/klines"
 
 
 def main() -> None:
-    """Khoi dong ingestion service va lay du lieu Binance (co retry).
+    """Khoi dong ingestion service, lay du lieu Binance (co retry), va
+    ghi envelope JSON xuong Landing Zone (local disk).
 
     Thu tu: load config -> setup logger -> khoi tao BinanceClient ->
-    goi get_klines_with_retry() -> log ket qua tom tat. Neu het so lan
-    retry ma van that bai (hoac gap loi khong duoc phep retry), loi
+    get_klines_with_retry() -> ghi nhan fetched_at (UTC, ngay sau khi
+    nhan response thanh cong) -> build request_params tu config thuc
+    te -> LandingWriter.write() -> log ket qua. Loi o buoc nao cung
     duoc log day du (kem stack trace) roi raise lai - khong che giau.
     """
     settings = get_settings()
@@ -32,7 +42,7 @@ def main() -> None:
     logger.info("Starting %s (environment=%s)", settings.app_name, settings.environment)
     logger.info(
         "Config loaded: symbol=%s interval=%s binance_base_url=%s timeout=%.1fs "
-        "max_retries=%d retry_wait=[%.1fs, %.1fs]",
+        "max_retries=%d retry_wait=[%.1fs, %.1fs] landing_root=%s",
         settings.binance_symbol,
         settings.binance_interval,
         settings.binance_base_url,
@@ -40,6 +50,7 @@ def main() -> None:
         settings.binance_max_retries,
         settings.binance_retry_min_wait_seconds,
         settings.binance_retry_max_wait_seconds,
+        settings.landing_root_directory,
     )
 
     client = BinanceClient(
@@ -65,13 +76,17 @@ def main() -> None:
         )
         raise
 
+    # fetched_at: thoi diem ingestion service NHAN duoc response thanh
+    # cong - ghi nhan NGAY SAU khi get_klines_with_retry() tra ve, dung
+    # dinh nghia trong docs/contracts/landing_contract.md.
+    fetched_at = datetime.now(timezone.utc)
+
     record_count = len(klines)
     first_open_time = klines[0][0] if record_count > 0 else None
     last_open_time = klines[-1][0] if record_count > 0 else None
 
     # CHI log thong tin tom tat - KHONG log toan bo `klines` (payload co
-    # the co hang tram dong, va khong co ly do gi phai ghi het vao log
-    # file o buoc nay, du lieu that se duoc ghi vao Landing o PR-3.4).
+    # the co hang tram dong, khong can ghi het vao log file).
     logger.info(
         "Fetched klines: symbol=%s interval=%s record_count=%d "
         "first_open_time=%s last_open_time=%s",
@@ -81,8 +96,41 @@ def main() -> None:
         first_open_time,
         last_open_time,
     )
+
+    source_endpoint = f"{settings.binance_base_url}{_BINANCE_KLINES_ENDPOINT_PATH}"
+    # request_params: dung DUNG NHUNG GIA TRI THAT DA GUI cho Binance
+    # (qua get_klines_with_retry -> client.get_klines) - khong bia them
+    # tham so nao khong thuc su duoc gui (vi du start_time/end_time
+    # khong dung o PR nay nen khong dua vao day).
+    request_params = {
+        "symbol": settings.binance_symbol,
+        "interval": settings.binance_interval,
+        "limit": settings.binance_klines_limit,
+    }
+
+    writer = LandingWriter(root_directory=settings.landing_root_directory)
+    try:
+        write_result = writer.write(
+            symbol=settings.binance_symbol,
+            interval=settings.binance_interval,
+            fetched_at=fetched_at,
+            source_endpoint=source_endpoint,
+            request_params=request_params,
+            raw_response=klines,
+        )
+    except LandingWriteError:
+        logger.exception(
+            "Ghi Landing Zone that bai (symbol=%s interval=%s)",
+            settings.binance_symbol,
+            settings.binance_interval,
+        )
+        raise
+
     logger.info(
-        "Ghi Landing (MinIO) chua duoc implement o PR nay - se co o PR-3.4."
+        "Landing write thanh cong: output_path=%s file_size_bytes=%d record_count=%d",
+        write_result.output_path,
+        write_result.file_size_bytes,
+        write_result.record_count,
     )
 
 
