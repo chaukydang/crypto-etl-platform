@@ -3,10 +3,10 @@
 Service chiu trach nhiem lay du lieu Binance Klines va ghi vao Landing
 zone. Xem `docs/contracts/` o repo root cho day du data contract.
 
-**Trang thai hien tai (PR-3.4):** sau khi lay du lieu (co retry), ghi
-envelope JSON xuong Landing Zone tren LOCAL DISK bang `LandingWriter`,
-dung 100% cau truc va schema trong `docs/contracts/landing_contract.md`.
-Chua upload MinIO/S3 - xem `src/ingestion/` cho chi tiet tung PR.
+**Trang thai hien tai (PR-3.5):** sau khi ghi envelope JSON xuong local
+disk, upload file do len MinIO bucket `landing` bang `MinIOUploader`.
+Chua co polling, Airflow, hay Databricks - xem `src/ingestion/` cho
+chi tiet tung PR.
 
 ## Kien truc
 
@@ -65,18 +65,18 @@ tat ca test PASS, khong co test nao bi skip.
 python -m ingestion.main
 ```
 
-**Trang thai (PR-3.4):** goi Binance API voi retry + exponential
-backoff (`BINANCE_MAX_RETRIES`, `BINANCE_RETRY_MIN_WAIT_SECONDS`,
-`BINANCE_RETRY_MAX_WAIT_SECONDS`), sau do ghi envelope JSON xuong
-Landing Zone tren local disk (`LANDING_ROOT_DIRECTORY`). Chua upload
-MinIO/S3.
+**Trang thai (PR-3.5):** goi Binance API voi retry + exponential
+backoff, ghi envelope JSON xuong Landing Zone tren local disk, sau do
+upload chinh file do len MinIO bucket `MINIO_LANDING_BUCKET`. Chua co
+polling (chay 1 lan roi ket thuc), chua co Airflow/Databricks.
 
 Vi du output (thanh cong):
 ```
 2026-07-14 12:34:56 | INFO     | ingestion | Starting crypto-ingestion-service (environment=local)
-2026-07-14 12:34:56 | INFO     | ingestion | Config loaded: symbol=BTCUSDT interval=1m binance_base_url=https://api.binance.com timeout=10.0s max_retries=3 retry_wait=[1.0s, 10.0s] landing_root=landing
+2026-07-14 12:34:56 | INFO     | ingestion | Config loaded: symbol=BTCUSDT interval=1m binance_base_url=https://api.binance.com timeout=10.0s max_retries=3 retry_wait=[1.0s, 10.0s] landing_root=landing minio_endpoint=http://localhost:9000 minio_bucket=landing
 2026-07-14 12:34:57 | INFO     | ingestion | Fetched klines: symbol=BTCUSDT interval=1m record_count=5 first_open_time=1752307200000 last_open_time=1752307440000
 2026-07-14 12:34:57 | INFO     | ingestion | Landing write thanh cong: output_path=landing/binance/klines/symbol=BTCUSDT/interval=1m/year=2026/month=07/day=14/BTCUSDT_1m_20260714T123457001Z.json file_size_bytes=780 record_count=5
+2026-07-14 12:34:57 | INFO     | ingestion | MinIO upload thanh cong: bucket=landing object_key=binance/klines/symbol=BTCUSDT/interval=1m/year=2026/month=07/day=14/BTCUSDT_1m_20260714T123457001Z.json
 ```
 
 Vi du output (co retry truoc khi thanh cong):
@@ -132,6 +132,37 @@ Dac diem:
 Implementation này khớp hoàn toàn với `docs/contracts/landing_contract.md`
 — không còn deviation nào so với contract đã freeze ở Phase 2.
 
+## MinIO Upload
+
+Sau khi ghi file local thành công, `MinIOUploader` (`ingestion/src/ingestion/storage/`)
+upload chính file đó lên MinIO bucket `MINIO_LANDING_BUCKET`, dùng
+`boto3` (MinIO tương thích S3 API).
+
+Đặc điểm:
+- **Object key = path tương đối từ `LANDING_ROOT_DIRECTORY`** — ví dụ
+  file local `landing/binance/klines/symbol=BTCUSDT/.../file.json` sẽ
+  có object key `binance/klines/symbol=BTCUSDT/.../file.json` (không
+  có tiền tố `landing/` hay tên bucket trong key).
+- **Không tự tạo bucket** — bucket `landing` phải đã tồn tại từ trước
+  (được tạo sẵn bởi service `minio-init` trong
+  `infra/docker/docker-compose.yml`, xem Phase 1). Nếu bucket không
+  tồn tại, upload sẽ thất bại với `MinIOUploadError`, không có
+  fallback tự tạo bucket.
+- **Không xóa file local sau khi upload** — file local vẫn giữ nguyên,
+  đóng vai trò backup/replay độc lập với MinIO (đúng tinh thần ADR-0002).
+- **Dependency Injection**: `boto3` client có thể inject từ ngoài (tham
+  số `client`) — cho phép unit test mock hoàn toàn, không cần MinIO
+  thật đang chạy.
+
+## Cau hinh MinIO
+
+| Bien | Mac dinh | Y nghia |
+|---|---|---|
+| `MINIO_ENDPOINT` | `http://localhost:9000` | Endpoint MinIO. Trong Docker container Airflow, giá trị này được override thành `http://minio:9000` (xem `infra/docker/docker-compose.yml`) |
+| `MINIO_ACCESS_KEY` | `minio` | Access key |
+| `MINIO_SECRET_KEY` | `minio123` | Secret key |
+| `MINIO_LANDING_BUCKET` | `landing` | Bucket đích cho Landing files — phải đã tồn tại sẵn, uploader không tự tạo |
+
 ## Cau hinh Landing
 
 | Bien | Mac dinh | Y nghia |
@@ -143,7 +174,7 @@ Implementation này khớp hoàn toàn với `docs/contracts/landing_contract.md
 ```
 ingestion/
   pyproject.toml         # metadata + package config (src-layout) + extras "dev"
-  requirements.txt        # dependency runtime (pydantic, requests, tenacity)
+  requirements.txt        # dependency runtime (pydantic, requests, tenacity, boto3)
   requirements-dev.txt      # + pytest, cho phat trien/test
   .env.example
   README.md
@@ -152,7 +183,7 @@ ingestion/
       __init__.py
       config.py            # Pydantic Settings + validation (timeout/limit/symbol/retry/landing)
       logger.py             # console + rotating file handler
-      main.py                # entrypoint - retry -> build envelope -> landing write
+      main.py                # entrypoint - retry -> landing write -> minio upload
       binance_client/
         __init__.py          # export BinanceClient + exceptions + get_klines_with_retry
         client.py             # BinanceClient - HTTP client thuan, tra raw JSON
@@ -162,9 +193,14 @@ ingestion/
         __init__.py            # export LandingWriter + LandingWriteResult + LandingWriteError
         writer.py               # LandingWriter - ghi envelope JSON dung landing_contract.md
         exceptions.py            # LandingWriteError
+      storage/
+        __init__.py              # export MinIOUploader + MinIOUploadResult + MinIOUploadError
+        minio_uploader.py         # MinIOUploader - upload file len MinIO (boto3)
+        exceptions.py              # MinIOUploadError
   tests/
     test_binance_client.py    # mock requests.Session, khong goi internet
     test_config.py             # test validation cua Settings
     test_retry.py                # mock BinanceClient, test retry logic (wait time nho)
     test_landing_writer.py         # mock filesystem, verify path/envelope dung contract
+    test_minio_uploader.py           # mock boto3 client, khong goi MinIO that
 ```

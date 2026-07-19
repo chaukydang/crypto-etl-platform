@@ -3,11 +3,11 @@
 PR-3.1: load config + khoi tao logger.
 PR-3.2: khoi tao BinanceClient, goi get_klines() truc tiep (chua retry).
 PR-3.3: goi Binance qua get_klines_with_retry() (tenacity backoff).
-PR-3.4 (hien tai, da sua lai cho dung contract): sau khi lay du lieu
-thanh cong, ghi ENVELOPE JSON (dung docs/contracts/landing_contract.md)
-xuong Landing Zone tren LOCAL DISK bang LandingWriter. CHUA upload
-MinIO/S3, CHUA Airflow, CHUA Databricks - se o cac PR sau (xem
-PROJECT_CONTEXT.md muc Roadmap).
+PR-3.4: ghi envelope JSON (dung docs/contracts/landing_contract.md)
+xuong Landing Zone tren LOCAL DISK bang LandingWriter.
+PR-3.5 (hien tai): sau khi ghi local thanh cong, upload file do len
+MinIO bucket `landing` bang MinIOUploader. CHUA polling, CHUA Airflow,
+CHUA Databricks - se o cac PR sau (xem PROJECT_CONTEXT.md muc Roadmap).
 """
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from ingestion.binance_client import BinanceClient, BinanceClientError, get_klin
 from ingestion.config import get_settings
 from ingestion.landing import LandingWriteError, LandingWriter
 from ingestion.logger import setup_logging
+from ingestion.storage import MinIOUploadError, MinIOUploader
 
 # Path cua Binance Klines endpoint - PHAI khop voi _KLINES_PATH (private)
 # trong binance_client/client.py. Khong import truc tiep tu client.py vi
@@ -27,13 +28,13 @@ _BINANCE_KLINES_ENDPOINT_PATH = "/api/v3/klines"
 
 
 def main() -> None:
-    """Khoi dong ingestion service, lay du lieu Binance (co retry), va
-    ghi envelope JSON xuong Landing Zone (local disk).
+    """Khoi dong ingestion service, lay du lieu Binance (co retry), ghi
+    envelope JSON xuong Landing Zone (local disk), roi upload len MinIO.
 
     Thu tu: load config -> setup logger -> khoi tao BinanceClient ->
-    get_klines_with_retry() -> ghi nhan fetched_at (UTC, ngay sau khi
-    nhan response thanh cong) -> build request_params tu config thuc
-    te -> LandingWriter.write() -> log ket qua. Loi o buoc nao cung
+    get_klines_with_retry() -> ghi nhan fetched_at (UTC) -> build
+    request_params tu config thuc te -> LandingWriter.write() (local) ->
+    MinIOUploader.upload() (remote) -> log ket qua. Loi o buoc nao cung
     duoc log day du (kem stack trace) roi raise lai - khong che giau.
     """
     settings = get_settings()
@@ -42,7 +43,8 @@ def main() -> None:
     logger.info("Starting %s (environment=%s)", settings.app_name, settings.environment)
     logger.info(
         "Config loaded: symbol=%s interval=%s binance_base_url=%s timeout=%.1fs "
-        "max_retries=%d retry_wait=[%.1fs, %.1fs] landing_root=%s",
+        "max_retries=%d retry_wait=[%.1fs, %.1fs] landing_root=%s minio_endpoint=%s "
+        "minio_bucket=%s",
         settings.binance_symbol,
         settings.binance_interval,
         settings.binance_base_url,
@@ -51,6 +53,8 @@ def main() -> None:
         settings.binance_retry_min_wait_seconds,
         settings.binance_retry_max_wait_seconds,
         settings.landing_root_directory,
+        settings.minio_endpoint,
+        settings.minio_landing_bucket,
     )
 
     client = BinanceClient(
@@ -131,6 +135,40 @@ def main() -> None:
         write_result.output_path,
         write_result.file_size_bytes,
         write_result.record_count,
+    )
+
+    # object_key PHAI la path tuong doi tu LANDING_ROOT_DIRECTORY (khong
+    # bao gom ten bucket, khong bao gom chinh LANDING_ROOT_DIRECTORY) -
+    # xem yeu cau trong storage/minio_uploader.py. Dung .as_posix() de
+    # dam bao dung dau "/" lam separator du chay tren OS nao (S3 key
+    # luon dung "/", khong phai "\\" nhu Windows path).
+    object_key = write_result.output_path.relative_to(
+        settings.landing_root_directory
+    ).as_posix()
+
+    uploader = MinIOUploader(
+        endpoint_url=settings.minio_endpoint,
+        access_key=settings.minio_access_key,
+        secret_key=settings.minio_secret_key,
+        bucket=settings.minio_landing_bucket,
+    )
+    try:
+        upload_result = uploader.upload(
+            local_path=write_result.output_path, object_key=object_key
+        )
+    except MinIOUploadError:
+        logger.exception(
+            "Upload MinIO that bai (local_path=%s bucket=%s object_key=%s)",
+            write_result.output_path,
+            settings.minio_landing_bucket,
+            object_key,
+        )
+        raise
+
+    logger.info(
+        "MinIO upload thanh cong: bucket=%s object_key=%s",
+        upload_result.bucket,
+        upload_result.object_key,
     )
 
 
