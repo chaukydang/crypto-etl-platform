@@ -38,3 +38,4 @@ airflow/airflow.cfg
 .DS_Store
 
 ingestion/.env
+note
